@@ -2,12 +2,36 @@ import { Resend } from "resend";
 import { render } from "@react-email/components";
 import { getEmailTemplate } from "@/emails";
 import { siteConfig } from "@/lib/config";
+import { sendViaSequenzy } from "./sequenzy";
 import type {
   EmailTemplateId,
   EmailTemplateData,
   SendEmailOptions,
   SendEmailResult,
 } from "./types";
+
+function shouldUseSequenzy(): boolean {
+  const provider = process.env.EMAIL_PROVIDER?.toLowerCase();
+  if (provider === "sequenzy") return true;
+  if (provider === "resend") return false;
+  return Boolean(process.env.SEQUENZY_API_KEY && !process.env.RESEND_API_KEY);
+}
+
+function getSequenzyApiKey(): string | null {
+  const apiKey = process.env.SEQUENZY_API_KEY;
+  if (!apiKey) {
+    if (process.env.NODE_ENV === "development") {
+      console.warn(
+        "SEQUENZY_API_KEY is not set. Emails will be logged to console."
+      );
+      return null;
+    }
+    throw new Error(
+      "SEQUENZY_API_KEY environment variable is not set. Please add it to your .env.local file."
+    );
+  }
+  return apiKey;
+}
 
 /**
  * Initialize Resend client
@@ -61,14 +85,16 @@ export async function sendTemplateEmail<T extends EmailTemplateId>(
   options: SendEmailOptions
 ): Promise<SendEmailResult> {
   try {
-    const resend = getResendClient();
+    const useSequenzy = shouldUseSequenzy();
+    const sequenzyApiKey = useSequenzy ? getSequenzyApiKey() : null;
+    const resend = useSequenzy ? null : getResendClient();
     const template = getEmailTemplate(templateId);
     const { subject, component } = template.render(data);
 
     // Render the React component to HTML
     const html = await render(component);
 
-    if (!resend) {
+    if ((!useSequenzy && !resend) || (useSequenzy && !sequenzyApiKey)) {
       console.log(`
 =================================================================
 [DEV MODE] Email Mock Send
@@ -98,8 +124,35 @@ In a real scenario, this would be sent via Resend.
       };
     }
 
+    if (useSequenzy && sequenzyApiKey) {
+      const { emailSendId } = await sendViaSequenzy(
+        {
+          from: options.from || process.env.SEQUENZY_FROM || DEFAULT_FROM_EMAIL,
+          to: Array.isArray(options.to) ? options.to : [options.to],
+          subject,
+          html,
+          ...(options.replyTo && { replyTo: options.replyTo }),
+          ...(options.cc && {
+            cc: Array.isArray(options.cc) ? options.cc : [options.cc],
+          }),
+          ...(options.bcc && {
+            bcc: Array.isArray(options.bcc) ? options.bcc : [options.bcc],
+          }),
+        },
+        {
+          apiKey: sequenzyApiKey,
+          apiUrl: process.env.SEQUENZY_API_URL,
+        }
+      );
+
+      return {
+        id: emailSendId ?? "",
+        success: true,
+      };
+    }
+
     // Send the email
-    const result = await resend.emails.send({
+    const result = await resend!.emails.send({
       from: options.from || DEFAULT_FROM_EMAIL,
       to: Array.isArray(options.to) ? options.to : [options.to],
       subject,
@@ -163,9 +216,11 @@ export async function sendCustomEmail(
   options: SendEmailOptions
 ): Promise<SendEmailResult> {
   try {
-    const resend = getResendClient();
+    const useSequenzy = shouldUseSequenzy();
+    const sequenzyApiKey = useSequenzy ? getSequenzyApiKey() : null;
+    const resend = useSequenzy ? null : getResendClient();
 
-    if (!resend) {
+    if ((!useSequenzy && !resend) || (useSequenzy && !sequenzyApiKey)) {
       console.log(`
 =================================================================
 [DEV MODE] Custom Email Mock Send
@@ -187,7 +242,34 @@ In a real scenario, this would be sent via Resend.
       };
     }
 
-    const result = await resend.emails.send({
+    if (useSequenzy && sequenzyApiKey) {
+      const { emailSendId } = await sendViaSequenzy(
+        {
+          from: options.from || process.env.SEQUENZY_FROM || DEFAULT_FROM_EMAIL,
+          to: Array.isArray(options.to) ? options.to : [options.to],
+          subject,
+          html,
+          ...(options.replyTo && { replyTo: options.replyTo }),
+          ...(options.cc && {
+            cc: Array.isArray(options.cc) ? options.cc : [options.cc],
+          }),
+          ...(options.bcc && {
+            bcc: Array.isArray(options.bcc) ? options.bcc : [options.bcc],
+          }),
+        },
+        {
+          apiKey: sequenzyApiKey,
+          apiUrl: process.env.SEQUENZY_API_URL,
+        }
+      );
+
+      return {
+        id: emailSendId ?? "",
+        success: true,
+      };
+    }
+
+    const result = await resend!.emails.send({
       from: options.from || DEFAULT_FROM_EMAIL,
       to: Array.isArray(options.to) ? options.to : [options.to],
       subject,
